@@ -15,7 +15,7 @@
 const crypto = require('node:crypto');
 const { redis } = require('../lib/redis');
 const { verifyAuth } = require('../lib/auth');
-const { json, readBody, isValidId } = require('../lib/util');
+const { json, readBody, isValidId, deviceIdFrom } = require('../lib/util');
 const C = require('../lib/constants');
 
 function sleep(ms) {
@@ -25,7 +25,7 @@ function sleep(ms) {
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' });
   const body = readBody(req);
-  const deviceId = body.device_id;
+  const deviceId = deviceIdFrom(req, body);
   const txId = body.tx_id;
   const amount = body.amount_tenths;
   if (!isValidId(deviceId) || !isValidId(txId)) {

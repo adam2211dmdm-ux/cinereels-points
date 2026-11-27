@@ -173,6 +173,30 @@ async function call(handler, opts) {
   r = await call(register, { method: 'POST', body: { device_id: '' } });
   check('register with empty device_id -> 400', r.status === 400, r);
 
+  // 19. THE APP'S EXACT CALL PATTERN (v1.52 shipped bug, 2026-11-27):
+  //     the Android app sends device_id ONLY as the X-Device-Id header
+  //     on balance/credit/spend (no query param, no body field). The
+  //     server used to 400 all three, so the dialog stayed on
+  //     "loading balance" and watched ads credited nothing, silently.
+  //     These tests must keep passing — they are the regression net.
+  const appDevice = 'dev-test-app-001';
+  r = await call(register, { method: 'POST', body: { device_id: appDevice } });
+  check('app-pattern: register -> 200', r.status === 200 && typeof r.body.token === 'string', r);
+  const appToken = r.body.token;
+  const appAuth = { authorization: 'Bearer ' + appToken, 'x-device-id': appDevice };
+  r = await call(balance, { method: 'GET', headers: appAuth });
+  check('app-pattern: balance header-only -> 200, 0', r.status === 200 && r.body.balance_tenths === 0, r);
+  const appClick = appDevice + '-click-1';
+  r = await call(go, { method: 'GET', query: { device_id: appDevice, click_id: appClick } });
+  check('app-pattern: /go -> 302', r.status === 302, r);
+  r = await call(credit, { method: 'POST', headers: appAuth, body: { click_id: appClick } });
+  check('app-pattern: credit header-only, <30s -> too_soon', r.status === 200 && r.body.credited === false && r.body.reason === 'too_soon', r);
+  await redis.set('cp:click:' + appClick, JSON.stringify({ device_id: appDevice, ts: Date.now() - 31000, credited: 0 }), { ex: 86400 });
+  r = await call(credit, { method: 'POST', headers: appAuth, body: { click_id: appClick } });
+  check('app-pattern: credit header-only, >30s -> true, 50', r.status === 200 && r.body.credited === true && r.body.balance_tenths === 50, r);
+  r = await call(spend, { method: 'POST', headers: appAuth, body: { amount_tenths: 35, tx_id: appDevice + '-tx-1' } });
+  check('app-pattern: spend header-only -> ok, 15', r.status === 200 && r.body.ok === true && r.body.balance_tenths === 15, r);
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => {

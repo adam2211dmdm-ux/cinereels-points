@@ -19,13 +19,13 @@
 
 const { redis } = require('../lib/redis');
 const { verifyAuth } = require('../lib/auth');
-const { json, readBody, isValidId, todayStr } = require('../lib/util');
+const { json, readBody, isValidId, todayStr, deviceIdFrom } = require('../lib/util');
 const C = require('../lib/constants');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' });
   const body = readBody(req);
-  const deviceId = body.device_id;
+  const deviceId = deviceIdFrom(req, body);
   const clickId = body.click_id;
   if (!isValidId(deviceId) || !isValidId(clickId)) {
     return json(res, 400, { error: 'invalid_params' });

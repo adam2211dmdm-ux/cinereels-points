@@ -5,11 +5,11 @@
 
 const { redis } = require('../lib/redis');
 const { verifyAuth } = require('../lib/auth');
-const { json, isValidId } = require('../lib/util');
+const { json, isValidId, deviceIdFrom } = require('../lib/util');
 
 module.exports = async (req, res) => {
   if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' });
-  const deviceId = req.query && req.query.device_id;
+  const deviceId = deviceIdFrom(req);
   if (!isValidId(deviceId)) return json(res, 400, { error: 'invalid_device_id' });
   const auth = await verifyAuth(req, deviceId);
   if (!auth.ok) return json(res, auth.status, { error: auth.error });
