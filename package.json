@@ -1,0 +1,1 @@
+{"description":"Server-side points backend for the CineReels app (Vercel serverless + Upstash Redis). Ad watch = +5 points, episode = 3.5 points.","engines":{"node":">=18"},"name":"cinereels-points-server","private":true,"scripts":{"test":"node test/local-test.cjs"},"version":"1.0.0"}
