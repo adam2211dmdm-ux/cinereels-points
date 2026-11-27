@@ -26,28 +26,38 @@ module.exports = async (req, res) => {
     return json(res, 400, { error: 'invalid_params' });
   }
 
-  const now = Date.now();
-  const lastKey = 'cp:lastclick:' + deviceId;
-  const last = await redis.get(lastKey);
-  if (last !== null && now - parseInt(last, 10) < C.CLICK_RATE_LIMIT_SEC * 1000) {
-    return json(res, 429, { error: 'too_fast' });
-  }
-
+  // v1.59: idempotent per click_id. The app PRE-PINGS /go before
+  // opening the ad popup, then the popup's WebView loads the SAME
+  // URL — same click_id, same device. A replay must 302 again
+  // WITHOUT touching the rate limit and WITHOUT re-logging (ts
+  // and credited are left exactly as they were), so the second
+  // load can never 429 and the click can never be re-dated.
+  // A record for a DIFFERENT device is a 400: a click_id belongs
+  // to exactly one device.
   const clickKey = 'cp:click:' + clickId;
   const existingRaw = await redis.get(clickKey);
   if (existingRaw) {
     try {
       const ex = JSON.parse(existingRaw);
-      if (ex && ex.credited === 1) {
-        // Keep the credited record; still redirect the user to the ad.
-        await redis.set(lastKey, String(now), { ex: 120 });
-        res.statusCode = 302;
-        res.setHeader('Location', smartlink);
-        return res.end();
+      if (ex && typeof ex.device_id === 'string') {
+        if (ex.device_id === deviceId) {
+          res.statusCode = 302;
+          res.setHeader('Location', smartlink);
+          return res.end();
+        }
+        return json(res, 400, { error: 'invalid_params' });
       }
+      // No usable device_id: fall through and overwrite it.
     } catch {
       // Corrupt record: fall through and overwrite it.
     }
+  }
+
+  const now = Date.now();
+  const lastKey = 'cp:lastclick:' + deviceId;
+  const last = await redis.get(lastKey);
+  if (last !== null && now - parseInt(last, 10) < C.CLICK_RATE_LIMIT_SEC * 1000) {
+    return json(res, 429, { error: 'too_fast' });
   }
 
   const rec = { device_id: deviceId, ts: now, credited: 0 };

@@ -197,6 +197,31 @@ async function call(handler, opts) {
   r = await call(spend, { method: 'POST', headers: appAuth, body: { amount_tenths: 35, tx_id: appDevice + '-tx-1' } });
   check('app-pattern: spend header-only -> ok, 15', r.status === 200 && r.body.ok === true && r.body.balance_tenths === 15, r);
 
+  // 20. IDEMPOTENT /go (v1.59): the app pre-pings /go before opening
+  //     the popup, then the popup's WebView loads the SAME URL —
+  //     same click_id, same device. A replay must 302 again without
+  //     touching the rate limit or re-logging (ts unchanged, single
+  //     record), even inside the 60s window; a different device
+  //     reusing the click_id is a 400.
+  const goDevice = 'dev-test-go-001';
+  const goClick = goDevice + '-click-1';
+  r = await call(go, { method: 'GET', query: { device_id: goDevice, click_id: goClick } });
+  check('idempotent /go: first call -> 302', r.status === 302, r);
+  const goRec1 = JSON.parse(await redis.get('cp:click:' + goClick));
+  check('idempotent /go: record logged, device + ts + credited 0',
+    goRec1 && goRec1.device_id === goDevice && typeof goRec1.ts === 'number' && goRec1.credited === 0, goRec1);
+  r = await call(go, { method: 'GET', query: { device_id: goDevice, click_id: goClick } });
+  check('idempotent /go: replay same click_id -> 302 (no 429 inside 60s)', r.status === 302, r);
+  const goRec2 = JSON.parse(await redis.get('cp:click:' + goClick));
+  check('idempotent /go: replay leaves ts unchanged (no re-log)',
+    goRec2 && goRec2.ts === goRec1.ts && goRec2.credited === 0, { before: goRec1.ts, after: goRec2.ts });
+  r = await call(go, { method: 'GET', query: { device_id: goDevice, click_id: goClick } });
+  check('idempotent /go: second replay -> still 302', r.status === 302, r);
+  r = await call(go, { method: 'GET', query: { device_id: goDevice, click_id: goDevice + '-click-2' } });
+  check('idempotent /go: NEW click within 60s of first -> still 429 (rate limit untouched by replay)', r.status === 429 && r.body.error === 'too_fast', r);
+  r = await call(go, { method: 'GET', query: { device_id: 'dev-test-go-002', click_id: goClick } });
+  check('idempotent /go: different device + same click_id -> 400 invalid_params', r.status === 400 && r.body.error === 'invalid_params', r);
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => {
